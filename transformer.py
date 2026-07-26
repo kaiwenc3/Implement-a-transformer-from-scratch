@@ -16,8 +16,6 @@ class SelfAttention(nn.Module):
         fixed group of neurons working together, which helps reduce overfitting.
         '''
 
-        # every value in the token vector has 10 percent set to 0 in training process
-        # then other value will be scaled, not sure the sum of value equal to 1
         self.dropout = nn.Dropout(dropout)  
 
         # switch the score to probability distribute, start in the last dimension
@@ -50,10 +48,47 @@ class SelfAttention(nn.Module):
         '''
         scores = torch.matmul(Q, K.transpose(-2, -1)) / math.sqrt(d_k)
 
+        # last dimension is along seq_len_k, softmax per token vector
         attn = self.softmax(scores)
+
+        # every value in the token vector has 10 percent set to 0 in training process
+        # then other value will be scaled, not sure the sum of value equal to 1
         attn = self.dropout(attn)
 
         # batch, heads, seq_len_q, seq_len_k * batch, heads, seq_len_v, d_v
         # = batch, heads, seq_len_k, d_v
         out = torch.matmul(scores, V)
         return out, attn
+
+class MultiHeadAttention(nn.Module):
+    def __init__(self, d_model, n_heads, dropout=0.1):
+        super().__init__()
+
+        assert d_model % n_heads == 0
+        self.d_k = d_model // n_heads
+        self.n_heads = n_heads
+
+        self.W_q = nn.Linear(d_model, d_model)
+        self.W_k = nn.Linear(d_model, d_model)
+        self.W_v = nn.Linear(d_model, d_model)
+        self.fc = nn.Linear(d_model, d_model)
+
+        self.attention = SelfAttention(dropout)
+        self.dropout = nn.Dropout(dropout)
+        self.norm = nn.LayerNorm(d_model)
+
+    def forward_propagation(self, q, k, v, mask=None):
+        batch_size = q.size(0)
+
+        Q = self.W_q(q).view(batch_size, -1, self.n_heads, self.d_k).transpose(1, 2)
+        K = self.W_k(k).view(batch_size, -1, self.n_heads, self.d_k).transpose(1, 2)
+        V = self.W_v(v).view(batch_size, -1, self.n_heads, self.d_k).transpose(1, 2)
+
+
+        out, attn = self.attention(Q, K, V, mask)
+
+        out = out.transpose(1, 2).contiguous().view(batch_size, -1, self.n_heads * self.d_k)
+        out = self.fc(out)
+        out = self.dropout(out)
+        return self.norm(out + q), attn
+
